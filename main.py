@@ -12,24 +12,24 @@ IS_SHORT = MODE == "short"
 client = Groq(api_key=os.environ["GROQ_API_KEY"])
 
 available_models = [m.id for m in client.models.list().data if "whisper" not in m.id and "guard" not in m.id and "tts" not in m.id]
-chosen_model = next((m for m in available_models if "llama" in m or "qwen" in m or "gemma" in m), available_models[0])
+chosen_model = next((m for m in available_models if "llama" in m), available_models[0])
 
-length_guide = "40-second YouTube Short (around 100 words, fast-paced)" if IS_SHORT else "3-minute YouTube video (around 450 words, deep storytelling)"
+length_guide = "35-second YouTube Short (around 85 words, fast-paced)" if IS_SHORT else "2-minute YouTube video (around 300 words, engaging)"
 prompt = f"""
-You are a viral YouTube strategist for a channel named 'Stickman Logic' covering psychology, self-improvement, and life hacks.
-Pick a high-retention trending topic. Write a {length_guide}.
+You are a viral YouTube strategist for 'Stickman Logic' (psychology, self-improvement, life hacks).
+Pick a trending topic and write a {length_guide}.
 Rules:
-- Start with a strong 3-second hook so viewers do not scroll away.
-- End the last scene by naturally inviting viewers to like and subscribe to Stickman Logic.
-- Break the script into 6 scenes.
-- Return ONLY valid JSON with these exact keys:
+- Start with a strong 3-second hook.
+- End the last scene by inviting viewers to like and subscribe to Stickman Logic.
+- Break into 6 scenes.
+- Return ONLY valid JSON:
 {{
-  "title": "Catchy clickable title under 65 chars {'#Shorts' if IS_SHORT else ''}",
-  "description": "Engaging 3-line SEO description for Stickman Logic with hashtags",
-  "tags": ["stickman logic", "psychology", "self improvement", "life hacks", "animation"],
+  "title": "Catchy title under 65 chars {'#Shorts' if IS_SHORT else ''}",
+  "description": "Short 2-line SEO description with hashtags",
+  "tags": ["stickman logic", "psychology", "self improvement", "life hacks"],
   "scenes": [
-    {{"caption": "2-4 word bold screen text", "narration": "Spoken sentences for scene 1"}},
-    {{"caption": "2-4 word bold screen text", "narration": "Spoken sentences for scene 2"}}
+    {{"caption": "2-4 word screen text", "narration": "Spoken lines for scene 1"}},
+    {{"caption": "2-4 word screen text", "narration": "Spoken lines for scene 2"}}
   ]
 }}
 """
@@ -37,6 +37,7 @@ Rules:
 chat = client.chat.completions.create(
     messages=[{"role": "user", "content": prompt}],
     model=chosen_model,
+    max_tokens=750,
     response_format={"type": "json_object"}
 )
 data = json.loads(chat.choices[0].message.content)
@@ -131,3 +132,4 @@ request = youtube.videos().insert(
 )
 response = request.execute()
 print(f"Uploaded {MODE.upper()}! Video ID: {response['id']} | Title: {data['title']}")
+
