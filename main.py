@@ -1,4 +1,5 @@
 import os, sys, json, re, asyncio, textwrap, edge_tts
+import requests
 from groq import Groq
 from PIL import Image, ImageDraw, ImageFont
 from moviepy.editor import ImageClip, AudioFileClip, concatenate_videoclips
@@ -31,7 +32,7 @@ Rules:
 }}
 """
 
-# ---------- Groq model selection (dynamic) ----------
+# ---------- Groq model selection ----------
 SKIP_WORDS = ("whisper", "tts", "guard", "embed", "orpheus", "safeguard")
 PREFERRED = [
     "llama-3.3-70b-versatile",
@@ -52,7 +53,7 @@ def get_candidate_models():
     others = [m for m in text_models if m not in preferred]
     return preferred + others
 
-# ---------- JSON parsing (robust) ----------
+# ---------- JSON parsing ----------
 def parse_json(text):
     text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.MULTILINE).strip()
     start, end = text.find("{"), text.rfind("}")
@@ -155,34 +156,76 @@ final_video = concatenate_videoclips(clips, method="compose")
 output_file = f"stickman_{MODE}.mp4"
 final_video.write_videofile(output_file, fps=24, codec="libx264", audio_codec="aac")
 
-# ---------- YouTube upload ----------
-cid = os.environ["YT_CLIENT_ID"].strip()
-csec = os.environ["YT_CLIENT_SECRET"].strip()
+# ---------- Telegram helper ----------
+TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
-creds = Credentials(
-    token=None,
-    refresh_token=os.environ["YT_REFRESH_TOKEN"].strip(),
-    token_uri="https://oauth2.googleapis.com/token",
-    client_id=cid,
-    client_secret=csec
-)
-youtube = build("youtube", "v3", credentials=creds)
+def send_telegram(text, file_path=None):
+    if not TG_TOKEN or not TG_CHAT:
+        print("Telegram secrets missing; cannot send.")
+        return False
+    base = f"https://api.telegram.org/bot{TG_TOKEN}"
+    try:
+        if file_path:
+            size_mb = os.path.getsize(file_path) / (1024 * 1024)
+            if size_mb > 49:
+                r = requests.post(f"{base}/sendMessage", data={
+                    "chat_id": TG_CHAT,
+                    "text": text + f"\n\n⚠️ ቪዲዮው {size_mb:.1f}MB ስለሆነ Telegram አይልከውም።"
+                }, timeout=60)
+            else:
+                with open(file_path, "rb") as f:
+                    r = requests.post(f"{base}/sendVideo", data={
+                        "chat_id": TG_CHAT,
+                        "caption": text[:1000]
+                    }, files={"video": f}, timeout=900)
+        else:
+            r = requests.post(f"{base}/sendMessage", data={"chat_id": TG_CHAT, "text": text}, timeout=60)
+        print(f"Telegram response: {r.status_code} {r.text[:200]}")
+        return r.ok
+    except Exception as e:
+        print(f"Telegram send failed: {e}")
+        return False
 
-request = youtube.videos().insert(
-    part="snippet,status",
-    body={
-        "snippet": {
-            "title": data["title"][:100],
-            "description": data["description"],
-            "tags": data["tags"],
-            "categoryId": "27"
+# ---------- YouTube upload (with Telegram fallback) ----------
+video_title = data["title"]
+
+try:
+    cid = os.environ["YT_CLIENT_ID"].strip()
+    csec = os.environ["YT_CLIENT_SECRET"].strip()
+
+    creds = Credentials(
+        token=None,
+        refresh_token=os.environ["YT_REFRESH_TOKEN"].strip(),
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=cid,
+        client_secret=csec
+    )
+    youtube = build("youtube", "v3", credentials=creds)
+
+    request = youtube.videos().insert(
+        part="snippet,status",
+        body={
+            "snippet": {
+                "title": video_title[:100],
+                "description": data["description"],
+                "tags": data["tags"],
+                "categoryId": "27"
+            },
+            "status": {
+                "privacyStatus": "private",
+                "selfDeclaredMadeForKids": False
+            }
         },
-        "status": {
-            "privacyStatus": "private",
-            "selfDeclaredMadeForKids": False
-        }
-    },
-    media_body=MediaFileUpload(output_file, chunksize=-1, resumable=True, mimetype="video/mp4")
-)
-response = request.execute()
-print(f"Uploaded {MODE.upper()}! Video ID: {response['id']} | Title: {data['title']}")
+        media_body=MediaFileUpload(output_file, chunksize=-1, resumable=True, mimetype="video/mp4")
+    )
+    response = request.execute()
+    print(f"Uploaded {MODE.upper()}! Video ID: {response['id']} | Title: {video_title}")
+    send_telegram(f"✅ ቪዲዮ ወደ YouTube ተጭኗል (private)\n{video_title}\nID: {response['id']}")
+
+except Exception as e:
+    print(f"YouTube upload failed: {e}")
+    send_telegram(
+        f"⚠️ YouTube upload አልተሳካም።\nስህተት: {str(e)[:300]}\n\nቪዲዮው እዚህ ተልኳል:\n{video_title}",
+        file_path=output_file
+    )
