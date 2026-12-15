@@ -31,7 +31,6 @@ Rules:
 }}
 """
 
-# Automatically test valid Groq text models until one succeeds
 candidate_models = [
     "meta-llama/llama-4-scout-17b-16e-instruct",
     "meta-llama/llama-4-maverick-17b-128e-instruct",
@@ -122,15 +121,13 @@ final_video = concatenate_videoclips(clips, method="compose")
 output_file = f"stickman_{MODE}.mp4"
 final_video.write_videofile(output_file, fps=24, codec="libx264", audio_codec="aac")
 
-TOKEN_ENDPOINT = "https://" + "oauth2." + "googleapis.com" + "/token"
-
 cid = os.environ["YT_CLIENT_ID"].strip()
 csec = "" if cid.startswith("407408718192") else os.environ["YT_CLIENT_SECRET"].strip()
 
 creds = Credentials(
     token=None,
     refresh_token=os.environ["YT_REFRESH_TOKEN"].strip(),
-    token_uri=TOKEN_ENDPOINT,
+    token_uri="https://oauth2.googleapis.com/token",
     client_id=cid,
     client_secret=csec
 )
