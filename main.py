@@ -1,4 +1,4 @@
-import os, sys, json, asyncio, textwrap, edge_tts
+import os, sys, json, re, asyncio, textwrap, edge_tts
 from groq import Groq
 from PIL import Image, ImageDraw, ImageFont
 from moviepy.editor import ImageClip, AudioFileClip, concatenate_videoclips
@@ -19,7 +19,7 @@ Rules:
 - Start with a strong 3-second hook.
 - End the last scene by inviting viewers to like and subscribe to Stickman Logic.
 - Break into 6 scenes.
-- Return ONLY valid JSON:
+- Return ONLY valid JSON, no extra text:
 {{
   "title": "Catchy title under 65 chars {'#Shorts' if IS_SHORT else ''}",
   "description": "Short 2-line SEO description with hashtags",
@@ -31,35 +31,69 @@ Rules:
 }}
 """
 
-candidate_models = [
-    "meta-llama/llama-4-scout-17b-16e-instruct",
-    "meta-llama/llama-4-maverick-17b-128e-instruct",
-    "openai/gpt-oss-20b",
+# ---------- Groq model selection (dynamic) ----------
+SKIP_WORDS = ("whisper", "tts", "guard", "embed", "orpheus", "safeguard")
+PREFERRED = [
+    "llama-3.3-70b-versatile",
+    "llama-3.1-8b-instant",
     "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
     "qwen/qwen3-32b",
-    "moonshotai/kimi-k2-instruct",
-    "gemma2-9b-it",
-    "mixtral-8x7b-32768"
 ]
 
+def get_candidate_models():
+    try:
+        available = [m.id for m in client.models.list().data]
+    except Exception as e:
+        print(f"Could not list models, using fallback list: {e}")
+        return PREFERRED
+    text_models = [m for m in available if not any(w in m.lower() for w in SKIP_WORDS)]
+    preferred = [m for m in PREFERRED if m in text_models]
+    others = [m for m in text_models if m not in preferred]
+    return preferred + others
+
+# ---------- JSON parsing (robust) ----------
+def parse_json(text):
+    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.MULTILINE).strip()
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end == -1:
+        raise ValueError("No JSON object found in response")
+    return json.loads(text[start:end + 1])
+
+def is_valid(d):
+    return (
+        isinstance(d, dict)
+        and "title" in d
+        and isinstance(d.get("scenes"), list)
+        and len(d["scenes"]) >= 3
+        and all(isinstance(s, dict) and "caption" in s and "narration" in s for s in d["scenes"])
+    )
+
 data = None
-for m in candidate_models:
+for m in get_candidate_models()[:12]:
     try:
         chat = client.chat.completions.create(
             messages=[{"role": "user", "content": prompt}],
             model=m,
-            max_tokens=750,
-            response_format={"type": "json_object"}
+            max_tokens=1500,
+            temperature=0.9,
         )
-        data = json.loads(chat.choices[0].message.content)
+        candidate = parse_json(chat.choices[0].message.content)
+        if not is_valid(candidate):
+            raise ValueError("JSON is missing required fields")
+        data = candidate
         print(f"Success with model: {m}")
         break
     except Exception as e:
         print(f"Skipping {m}: {e}")
 
 if not data:
-    raise RuntimeError("No active Groq text model responded.")
+    raise RuntimeError("No Groq text model responded with valid JSON.")
 
+data.setdefault("description", "Stickman Logic")
+data.setdefault("tags", ["stickman logic", "psychology", "self improvement", "life hacks"])
+
+# ---------- Video drawing ----------
 W, H = (1080, 1920) if IS_SHORT else (1920, 1080)
 clips = []
 total_scenes = len(data["scenes"])
@@ -68,7 +102,7 @@ def draw_cta_buttons(draw, w, h, is_short, highlight):
     font_btn = ImageFont.load_default(size=34 if is_short else 38)
     y_top = int(h * 0.84) if is_short else int(h * 0.86)
     btn_h = 70
-    
+
     like_w = 210
     like_x = (w // 2) - like_w - 20
     like_bg = "#1D4ED8" if highlight else "#E5E7EB"
@@ -121,6 +155,7 @@ final_video = concatenate_videoclips(clips, method="compose")
 output_file = f"stickman_{MODE}.mp4"
 final_video.write_videofile(output_file, fps=24, codec="libx264", audio_codec="aac")
 
+# ---------- YouTube upload ----------
 cid = os.environ["YT_CLIENT_ID"].strip()
 csec = "" if cid.startswith("407408718192") else os.environ["YT_CLIENT_SECRET"].strip()
 
