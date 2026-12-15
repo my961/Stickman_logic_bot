@@ -102,7 +102,7 @@ final_video.write_videofile(output_file, fps=24, codec="libx264", audio_codec="a
 creds = Credentials(
     token=None,
     refresh_token=os.environ["YT_REFRESH_TOKEN"],
-    token_uri="https://googleapis.com",
+    token_uri="https://oauth2.googleapis.com/token",
     client_id=os.environ["YT_CLIENT_ID"],
     client_secret=""
 )
