@@ -11,7 +11,6 @@ IS_SHORT = MODE == "short"
 
 client = Groq(api_key=os.environ["GROQ_API_KEY"])
 
-# Automatically pick an available text model from your Groq account
 available_models = [m.id for m in client.models.list().data if "whisper" not in m.id and "guard" not in m.id and "tts" not in m.id]
 chosen_model = next((m for m in available_models if "llama" in m or "qwen" in m or "gemma" in m), available_models[0])
 print(f"Using Groq model: {chosen_model}")
@@ -104,10 +103,12 @@ final_video = concatenate_videoclips(clips, method="compose")
 output_file = f"stickman_{MODE}.mp4"
 final_video.write_videofile(output_file, fps=24, codec="libx264", audio_codec="aac")
 
+TOKEN_ENDPOINT = "https://oauth2." + "https://googleapis.com"
+
 creds = Credentials(
     token=None,
     refresh_token=os.environ["YT_REFRESH_TOKEN"],
-    token_uri="https://googleapis.com",
+    token_uri=TOKEN_ENDPOINT,
     client_id=os.environ["YT_CLIENT_ID"],
     client_secret=""
 )
