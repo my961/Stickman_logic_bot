@@ -1,4 +1,4 @@
-import os, sys, json, re, asyncio, textwrap, math, html
+import os, sys, json, re, asyncio, textwrap, math, html, subprocess
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -227,19 +227,25 @@ def upload_and_notify(youtube, data, output_file):
         send_telegram(f"⚠️ YouTube upload አልተሳካም\nስህተት: {str(e)[:300]}\n\n{title}", output_file)
 
 
-# ---------- Lip sync: loudness envelope from the voice audio ----------
-def loudness_envelope(audio):
+# ---------- Lip sync: loudness envelope from the voice file ----------
+def loudness_envelope(audio_path):
+    """Mouth-movement curve from the voice file. Never stops the render."""
     sr = 22050
-    arr = np.asarray(audio.to_soundarray(fps=sr), dtype=float)
-    if arr.ndim > 1:
-        arr = arr.mean(axis=1)
-    win = int(sr * ENV_HOP)
-    n = len(arr) // win
-    if n == 0:
+    try:
+        raw = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", audio_path, "-f", "s16le", "-ac", "1", "-ar", str(sr), "-"],
+            capture_output=True, check=True).stdout
+        arr = np.frombuffer(raw, dtype=np.int16).astype(float) / 32768.0
+        win = int(sr * ENV_HOP)
+        n = len(arr) // win
+        if n == 0:
+            return np.zeros(1)
+        rms = np.sqrt((arr[: n * win].reshape(n, win) ** 2).mean(axis=1))
+        peak = rms.max()
+        return rms / peak if peak > 1e-6 else rms
+    except Exception as e:
+        print(f"Lip-sync envelope failed, mouth stays still: {e}")
         return np.zeros(1)
-    rms = np.sqrt((arr[: n * win].reshape(n, win) ** 2).mean(axis=1))
-    peak = rms.max()
-    return rms / peak if peak > 1e-6 else rms
 
 
 def env_at(env, t):
@@ -331,7 +337,7 @@ def draw_cta(draw, t, duration, font):
 
 def make_scene_clip(scene, audio_path, is_last):
     audio = AudioFileClip(audio_path)
-    env = loudness_envelope(audio)
+    env = loudness_envelope(audio_path)
     duration = audio.duration + 0.35
     pose = scene.get("pose", "idle")
     caption = textwrap.fill(scene["caption"].upper(), width=16 if IS_SHORT else 26)
