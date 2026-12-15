@@ -157,7 +157,7 @@ final_video.write_videofile(output_file, fps=24, codec="libx264", audio_codec="a
 
 # ---------- YouTube upload ----------
 cid = os.environ["YT_CLIENT_ID"].strip()
-csec = "" if cid.startswith("407408718192") else os.environ["YT_CLIENT_SECRET"].strip()
+csec = os.environ["YT_CLIENT_SECRET"].strip()
 
 creds = Credentials(
     token=None,
