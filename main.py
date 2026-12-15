@@ -106,10 +106,10 @@ TOKEN_ENDPOINT = "https://" + "oauth2." + "googleapis.com" + "/token"
 
 creds = Credentials(
     token=None,
-    refresh_token=os.environ["YT_REFRESH_TOKEN"],
+    refresh_token=os.environ["YT_REFRESH_TOKEN"].strip(),
     token_uri=TOKEN_ENDPOINT,
-    client_id=os.environ["YT_CLIENT_ID"],
-    client_secret=os.environ["YT_CLIENT_SECRET"]
+    client_id=os.environ["YT_CLIENT_ID"].strip(),
+    client_secret=os.environ["YT_CLIENT_SECRET"].strip()
 )
 youtube = build("youtube", "v3", credentials=creds)
 
