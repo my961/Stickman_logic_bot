@@ -11,9 +11,6 @@ IS_SHORT = MODE == "short"
 
 client = Groq(api_key=os.environ["GROQ_API_KEY"])
 
-available_models = [m.id for m in client.models.list().data if "whisper" not in m.id and "guard" not in m.id and "tts" not in m.id]
-chosen_model = next((m for m in available_models if "llama" in m), available_models[0])
-
 length_guide = "35-second YouTube Short (around 85 words, fast-paced)" if IS_SHORT else "2-minute YouTube video (around 300 words, engaging)"
 prompt = f"""
 You are a viral YouTube strategist for 'Stickman Logic' (psychology, self-improvement, life hacks).
@@ -34,13 +31,35 @@ Rules:
 }}
 """
 
-chat = client.chat.completions.create(
-    messages=[{"role": "user", "content": prompt}],
-    model=chosen_model,
-    max_tokens=750,
-    response_format={"type": "json_object"}
-)
-data = json.loads(chat.choices[0].message.content)
+# Automatically test valid Groq text models until one succeeds
+candidate_models = [
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b",
+    "qwen/qwen3-32b",
+    "moonshotai/kimi-k2-instruct",
+    "gemma2-9b-it",
+    "mixtral-8x7b-32768"
+]
+
+data = None
+for m in candidate_models:
+    try:
+        chat = client.chat.completions.create(
+            messages=[{"role": "user", "content": prompt}],
+            model=m,
+            max_tokens=750,
+            response_format={"type": "json_object"}
+        )
+        data = json.loads(chat.choices[0].message.content)
+        print(f"Success with model: {m}")
+        break
+    except Exception as e:
+        print(f"Skipping {m}: {e}")
+
+if not data:
+    raise RuntimeError("No active Groq text model responded.")
 
 W, H = (1080, 1920) if IS_SHORT else (1920, 1080)
 clips = []
@@ -105,12 +124,15 @@ final_video.write_videofile(output_file, fps=24, codec="libx264", audio_codec="a
 
 TOKEN_ENDPOINT = "https://" + "oauth2." + "googleapis.com" + "/token"
 
+cid = os.environ["YT_CLIENT_ID"].strip()
+csec = "" if cid.startswith("407408718192") else os.environ["YT_CLIENT_SECRET"].strip()
+
 creds = Credentials(
     token=None,
     refresh_token=os.environ["YT_REFRESH_TOKEN"].strip(),
     token_uri=TOKEN_ENDPOINT,
-    client_id=os.environ["YT_CLIENT_ID"].strip(),
-    client_secret=os.environ["YT_CLIENT_SECRET"].strip()
+    client_id=cid,
+    client_secret=csec
 )
 youtube = build("youtube", "v3", credentials=creds)
 
@@ -132,4 +154,3 @@ request = youtube.videos().insert(
 )
 response = request.execute()
 print(f"Uploaded {MODE.upper()}! Video ID: {response['id']} | Title: {data['title']}")
-
