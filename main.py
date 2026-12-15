@@ -3,6 +3,7 @@ import html
 import json
 import math
 import os
+import random
 import re
 import subprocess
 import sys
@@ -36,17 +37,18 @@ if MODE not in ("short", "long"):
 IS_SHORT = MODE == "short"
 
 W, H = (1080, 1920) if IS_SHORT else (1920, 1080)
-FPS = 24
+FPS = int(os.environ.get("VIDEO_FPS", "20"))
 CHANNEL = "Stickman Logic"
 DEFAULT_TAGS = [
     "stickman logic",
     "psychology",
     "self improvement",
-    "discipline",
+    "human behavior",
     "mindset",
 ]
 PRIVACY = os.environ.get("YT_PRIVACY", "private").strip()
 VOICE = os.environ.get("TTS_VOICE", "en-US-ChristopherNeural").strip()
+HISTORY_FILE = os.environ.get("TOPIC_HISTORY_FILE", "recent_topics.json").strip()
 
 PREFERRED_MODELS = [
     "llama-3.3-70b-versatile",
@@ -57,37 +59,67 @@ PREFERRED_MODELS = [
 ]
 SKIP_WORDS = ("whisper", "tts", "guard", "embed", "orpheus")
 
-# Dark minimalist layout (inspired by dark visual metaphor / progression frames)
-BG_COLOR = "#090A0F"
-PANEL_COLOR = "#12151E"
-INK_WHITE = "#F8FAFC"
-MUTED_GRAY = "#94A3B8"
-ACCENT_GOLD = "#F59E0B"
-ACCENT_CYAN = "#38BDF8"
-ACCENT_RED = "#EF4444"
-ACCENT_GREEN = "#22C55E"
+# Rotating visual palettes per video run
+PALETTES = [
+    {
+        "name": "obsidian_gold",
+        "bg": "#090A0F",
+        "panel": "#131722",
+        "ink": "#F8FAFC",
+        "muted": "#94A3B8",
+        "accent": "#F59E0B",
+        "alt": "#38BDF8",
+        "good": "#22C55E",
+        "bad": "#EF4444",
+    },
+    {
+        "name": "midnight_emerald",
+        "bg": "#07100E",
+        "panel": "#0F201C",
+        "ink": "#F0FDF4",
+        "muted": "#86EFAC",
+        "accent": "#10B981",
+        "alt": "#FBBF24",
+        "good": "#34D399",
+        "bad": "#F87171",
+    },
+    {
+        "name": "deep_violet",
+        "bg": "#0C0914",
+        "panel": "#191329",
+        "ink": "#FAF5FF",
+        "muted": "#C4B5FD",
+        "accent": "#A855F7",
+        "alt": "#22D3EE",
+        "good": "#4ADE80",
+        "bad": "#FB7185",
+    },
+    {
+        "name": "slate_crimson",
+        "bg": "#0E0B0C",
+        "panel": "#1E1518",
+        "ink": "#FFF1F2",
+        "muted": "#FDA4AF",
+        "accent": "#F43F5E",
+        "alt": "#FACC15",
+        "good": "#2DD4BF",
+        "bad": "#EF4444",
+    },
+]
 
-FIG_RATIO = 0.44 if IS_SHORT else 0.42
-FEET = (0.77 if IS_SHORT else 0.80) * H
-CAPTION_Y = 0.16 if IS_SHORT else 0.16
-SUBLABEL_Y = 0.25 if IS_SHORT else 0.25
-BUTTON_Y = 0.86 if IS_SHORT else 0.88
-UNIT = FIG_RATIO * H / 88
-STROKE = max(6, int(UNIT * 0.62))
-CX = W // 2
+VISUAL_STYLES = ("split_duel", "side_guide", "center_motion", "card_story")
+MOTIONS = ("wave", "point", "think", "celebrate", "shrug", "pace", "push", "fall_rise", "idle")
+WIDGETS = ("arrows", "steps", "meter", "contrast", "pulse", "timeline")
+
+PSYCH_ANGLES = [
+    "Cognitive Biases & Mental Traps (sunk cost, confirmation bias, spotlight effect, illusion of control)",
+    "Social & Relationship Psychology (chasing vs detachment, boundaries, unspoken expectations, status games)",
+    "Dopamine, Habits & Discipline (instant gratification, friction design, why willpower fails under stress)",
+    "Overthinking & Emotional Regulation (rumination loops, fear of judgment, decision fatigue, emotional triggers)",
+    "Hidden Behavioral Signals & Power Dynamics (consistency principle, scarcity, social proof, defensive rationalizing)",
+]
+
 ENV_HOP = 0.02
-
-POSES = {
-    "idle":      dict(ru=24,  rf=18,   lu=22,  lf=15,   rt=7,  rs=3,  lt=7,  ls=3),
-    "wave":      dict(ru=145, rf=168,  lu=22,  lf=14,   rt=7,  rs=3,  lt=7,  ls=3),
-    "point":     dict(ru=88,  rf=92,   lu=24,  lf=18,   rt=8,  rs=4,  lt=6,  ls=2),
-    "think":     dict(ru=122, rf=-148, lu=22,  lf=16,   rt=7,  rs=3,  lt=7,  ls=3),
-    "celebrate": dict(ru=132, rf=162,  lu=132, lf=162,  rt=18, rs=18, lt=18, ls=18),
-    "shrug":     dict(ru=58,  rf=112,  lu=58,  lf=112,  rt=8,  rs=4,  lt=8,  ls=4),
-    "walk":      dict(ru=24,  rf=14,   lu=24,  lf=14,   rt=8,  rs=4,  lt=8,  ls=4),
-}
-
-METAPHORS = ("arrows", "climb", "meter", "split", "shield", "horizon")
 
 
 def with_fps(clip, fps):
@@ -112,6 +144,32 @@ def load_font(size):
         return ImageFont.load_default(size=size)
     except TypeError:
         return ImageFont.load_default()
+
+
+# ---------- Topic history (avoids repeating same ideas across runs) ----------
+def load_recent_topics():
+    if not HISTORY_FILE or not os.path.exists(HISTORY_FILE):
+        return []
+    try:
+        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return [str(x) for x in data[-25:]]
+    except Exception as e:
+        print(f"Could not read history file: {e}")
+    return []
+
+
+def save_recent_topic(title):
+    if not HISTORY_FILE or not title:
+        return
+    try:
+        items = load_recent_topics()
+        items.append(title.strip())
+        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(items[-25:], f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"Could not save history file: {e}")
 
 
 # ---------- Trends: Google Trends + YouTube ----------
@@ -152,9 +210,9 @@ def get_youtube():
 def fetch_trending_titles(youtube):
     titles = fetch_google_trends("US")
     queries = [
-        "psychology facts self discipline",
-        "overthinking habits dopamine mindset",
-        "life hacks psychology rules",
+        "psychology facts human behavior",
+        "overthinking habits dopamine discipline",
+        "mindset psychology self improvement",
     ]
     if youtube is not None:
         try:
@@ -190,7 +248,7 @@ def fetch_trending_titles(youtube):
     return out
 
 
-# ---------- Groq: script + SEO metadata ----------
+# ---------- Groq: varied psychological script + SEO metadata ----------
 def get_candidate_models(client):
     try:
         ids = [m.id for m in client.models.list().data]
@@ -213,8 +271,8 @@ def parse_json(text):
 
 
 def is_valid(d):
-    min_scenes = 5 if IS_SHORT else 7
-    max_scenes = 7 if IS_SHORT else 10
+    min_scenes = 5 if IS_SHORT else 8
+    max_scenes = 6 if IS_SHORT else 10
     if not isinstance(d, dict) or not isinstance(d.get("title"), str) or not d["title"].strip():
         return False
     scenes = d.get("scenes")
@@ -231,73 +289,101 @@ def is_valid(d):
     )
 
 
-def build_prompt(trend_titles, length_guide, scene_count_guide):
+def build_prompt(trend_titles, length_guide, scene_count_guide, psych_angle, visual_style, recent_topics):
     trends = "\n".join(f"- {t}" for t in trend_titles[:50]) or (
-        "(no live trend feed available: pick an evergreen high-retention psychology & self-discipline topic)"
+        "(no live trend feed available: choose a fresh everyday human behavior or psychology topic)"
     )
+    avoid_block = (
+        "\nDo NOT repeat or closely copy these recently used titles/topics:\n"
+        + "\n".join(f"- {rt}" for rt in recent_topics[-12:])
+        if recent_topics
+        else ""
+    )
+
     return f"""
-You write scripts for "{CHANNEL}", a dark-minimalist stickman channel focused on psychology, self-improvement, discipline, and mental traps.
+You are a creative scriptwriter for "{CHANNEL}", a channel that turns everyday situations and trending topics into sharp, insightful psychology and self-improvement videos.
+
+Assigned Psychological Lens for this video:
+- {psych_angle}
+
+Assigned Visual Style for this video:
+- {visual_style}
 
 Current trending topics & titles:
 {trends}
+{avoid_block}
 
 Task:
-1. Pick ONE topic from or inspired by current trends that fits "{CHANNEL}" (give any general trend a sharp psychology or self-improvement angle so it stays relevant and shareable).
+1. Pick ONE fresh topic inspired by current trends or everyday life, and filter it through the Assigned Psychological Lens above. Keep it grounded in real human behavior—not repetitive clichés.
 2. Write a {length_guide}.
-3. Scene & Visual Rules:
+3. Scene & Motion Rules:
 - {scene_count_guide}
-- Scene 1 must hook in 3 seconds with a relatable tension or contrast (like "Maybe it hurts now..." or "Today vs 1 Year").
-- Each scene needs:
+- Scene 1 must hook in 3 seconds with a sharp observation, contrast, or question.
+- Vary the "motion" across consecutive scenes so no two back-to-back scenes look identical. Allowed motions:
+  idle, wave, point, think, celebrate, shrug, pace, push, fall_rise
+- Vary "widget" across scenes from: arrows, steps, meter, contrast, pulse, timeline
+- For each scene include:
   * "caption": short bold headline (2 to 5 words)
-  * "stage": short visual stage tag (e.g., "TODAY", "IN 6 MONTHS", "THE TRAP", "THE SHIFT")
+  * "stage": short label (e.g., "TRIGGER", "THE LOOP", "SHIFT", "PAYOFF")
   * "narration": natural spoken voiceover line
-  * "pose": one of idle, wave, point, think, celebrate, shrug, walk
-  * "metaphor": one of arrows, climb, meter, split, shield, horizon
+  * "motion": one allowed motion
+  * "widget": one allowed widget
 - The final scene must invite viewers to like and subscribe to {CHANNEL}.
-- Return ONLY valid JSON in this exact structure:
+- Return ONLY valid JSON in this exact shape:
 {{
-  "title": "Curiosity-driven title under 68 characters",
-  "description": "Two strong SEO sentences with keywords + 4 relevant hashtags",
-  "tags": ["stickman logic", "psychology", "self improvement", "niche tag 1", "niche tag 2"],
+  "title": "Fresh curiosity-driven title under 68 characters",
+  "description": "Two concise SEO sentences explaining the psychological insight plus 4 relevant hashtags",
+  "tags": ["stickman logic", "psychology", "self improvement", "specific topic tag", "behavior tag"],
   "scenes": [
     {{
-      "caption": "IT HURTS RIGHT NOW",
-      "stage": "STEP 1 • THE PRESSURE",
+      "caption": "WHY YOU OVERTHINK",
+      "stage": "THE TRIGGER",
       "narration": "Spoken words here.",
-      "pose": "point",
-      "metaphor": "arrows"
+      "motion": "think",
+      "widget": "pulse"
     }}
   ]
 }}
 """
 
 
-def generate_script(client, trend_titles):
+def generate_script(client, trend_titles, psych_angle, visual_style, recent_topics):
     if IS_SHORT:
-        length_guide = "40 to 50 second YouTube Short (about 105 to 125 words, punchy)"
+        length_guide = "40 to 50 second YouTube Short (about 105 to 125 words, brisk and punchy)"
         scene_count_guide = "Use 5 to 6 scenes."
     else:
-        # Target ~2.5 to 4.5 minutes at ~145 spoken words/min -> ~380 to 620 words
-        length_guide = "3 to 4.5 minute long-form YouTube video (about 450 to 600 words, deep, structured, and engaging without filler)"
-        scene_count_guide = "Use 8 to 10 scenes that build a clear arc from hook to examples to long-term payoff."
+        length_guide = (
+            "3 to 4.5 minute long-form YouTube video (about 450 to 620 words, rich examples, clear progression, zero fluff)"
+        )
+        scene_count_guide = "Use 8 to 10 scenes that develop the idea with distinct examples and payoff."
 
-    prompt = build_prompt(trend_titles, length_guide, scene_count_guide)
+    prompt = build_prompt(
+        trend_titles, length_guide, scene_count_guide, psych_angle, visual_style, recent_topics
+    )
     for m in get_candidate_models(client)[:12]:
         try:
             chat = client.chat.completions.create(
                 messages=[{"role": "user", "content": prompt}],
                 model=m,
-                max_tokens=3000,
-                temperature=0.85,
+                max_tokens=3200,
+                temperature=0.95,
             )
             cand = parse_json(chat.choices[0].message.content or "")
             if not is_valid(cand):
                 raise ValueError("JSON failed schema or scene count validation")
+
+            prev_motion = None
             for idx, s in enumerate(cand["scenes"]):
-                if s.get("pose") not in POSES:
-                    s["pose"] = "idle"
-                if s.get("metaphor") not in METAPHORS:
-                    s["metaphor"] = METAPHORS[idx % len(METAPHORS)]
+                motion = s.get("motion")
+                if motion not in MOTIONS or motion == prev_motion:
+                    choices = [mt for mt in MOTIONS if mt != prev_motion]
+                    motion = random.choice(choices)
+                s["motion"] = motion
+                prev_motion = motion
+
+                if s.get("widget") not in WIDGETS:
+                    s["widget"] = WIDGETS[idx % len(WIDGETS)]
+
                 st = s.get("stage")
                 s["stage"] = st.strip().upper() if isinstance(st, str) and st.strip() else f"PART {idx + 1}"
 
@@ -308,7 +394,7 @@ def generate_script(client, trend_titles):
                 cand["tags"] = [str(t).strip() for t in tags if str(t).strip()][:15] or DEFAULT_TAGS
             else:
                 cand["tags"] = DEFAULT_TAGS
-            print(f"Script generated with model: {m} ({len(cand['scenes'])} scenes)")
+            print(f"Script generated with model: {m} | style: {visual_style} | scenes: {len(cand['scenes'])}")
             return cand
         except Exception as e:
             print(f"Skipping {m}: {e}")
@@ -316,9 +402,10 @@ def generate_script(client, trend_titles):
 
 
 # ---------- Telegram & YouTube ----------
-def format_metadata_text(data):
+def format_metadata_text(data, visual_style):
     tags_line = ", ".join(data.get("tags", DEFAULT_TAGS))
     return (
+        f"🎨 Style: {visual_style}\n"
         f"📌 Title:\n{data['title']}\n\n"
         f"📝 Description:\n{data.get('description', CHANNEL)}\n\n"
         f"🏷️ Tags:\n{tags_line}"
@@ -366,10 +453,10 @@ def send_telegram(text, file_path=None):
         print(f"Telegram send failed: {e}")
 
 
-def publish_and_notify(youtube, data, output_file):
-    meta_block = format_metadata_text(data)
+def publish_and_notify(youtube, data, output_file, visual_style):
+    meta_block = format_metadata_text(data, visual_style)
     if youtube is None:
-        msg = f"🎬 Ready ({MODE.upper()}) — YouTube keys not configured, sent to Telegram:\n\n{meta_block}"
+        msg = f"🎬 Ready ({MODE.upper()}) — Sent to Telegram:\n\n{meta_block}"
         send_telegram(msg, output_file)
         return
 
@@ -396,7 +483,7 @@ def publish_and_notify(youtube, data, output_file):
         send_telegram(msg, output_file)
 
 
-# ---------- Lip sync & voice rhythm ----------
+# ---------- Lip sync ----------
 def loudness_envelope(audio_path):
     sr = 22050
     try:
@@ -425,179 +512,230 @@ def env_at(env, t):
     return float(np.interp(t, times, env))
 
 
-# ---------- Visual Metaphors & Stickman ----------
-def draw_metaphor(draw, metaphor, t, duration, cx, feet_y, u):
-    prog = min(1.0, max(0.0, t / max(duration, 0.1)))
-    if metaphor == "arrows":
-        # Incoming pressure arrows on left, shield/arc on right (like 10943.jpg concept)
-        for i in range(3):
-            offset = math.sin(t * 4.0 + i) * 1.2 * u
-            ax0 = cx - 26 * u + offset
-            ax1 = cx - 10 * u + offset
-            ay = feet_y - (18 + i * 7) * u
-            draw.line([(ax0, ay), (ax1, ay)], fill=ACCENT_GOLD, width=max(4, STROKE // 2))
-            draw.polygon(
-                [(ax1, ay - 2.2 * u), (ax1 + 4.5 * u, ay), (ax1, ay + 2.2 * u)],
-                fill=ACCENT_GOLD,
-            )
-    elif metaphor == "climb":
-        # Stepped progression bar rising with scene progress (like Today -> In a Year in 10944.jpg)
-        steps = 4
-        active = max(1, int(math.ceil(prog * steps)))
-        for i in range(steps):
-            sw = 11 * u
-            sh = (i + 1) * 6.5 * u
-            sx = cx + 18 * u + (i - 1.5) * 12 * u
-            sy = feet_y - sh
-            col = ACCENT_GREEN if i < active else PANEL_COLOR
-            draw.rectangle((sx, sy, sx + sw, feet_y), fill=col, outline=INK_WHITE, width=3)
-    elif metaphor == "meter":
-        # Horizontal focus/discipline bar filling up
-        bar_w = min(W * 0.55, 46 * u)
-        bar_h = max(14, int(2.6 * u))
-        bx0 = cx - bar_w / 2
-        by0 = feet_y + 22
-        draw.rounded_rectangle((bx0, by0, bx0 + bar_w, by0 + bar_h), radius=bar_h // 2, fill=PANEL_COLOR, outline=MUTED_GRAY, width=2)
-        draw.rounded_rectangle((bx0, by0, bx0 + bar_w * prog, by0 + bar_h), radius=bar_h // 2, fill=ACCENT_CYAN)
-    elif metaphor == "split":
-        # Left vs Right contrast markers
-        draw.line([(cx, feet_y - 52 * u), (cx, feet_y + 10)], fill=MUTED_GRAY, width=3)
-        draw.ellipse((cx - 24 * u, feet_y - 46 * u, cx - 18 * u, feet_y - 40 * u), fill=ACCENT_RED)
-        draw.ellipse((cx + 18 * u, feet_y - 46 * u, cx + 24 * u, feet_y - 40 * u), fill=ACCENT_GREEN)
-    elif metaphor == "shield":
-        # Protective ring/arc around the figure
-        rad = 34 * u + math.sin(t * 3.0) * 1.5 * u
-        cy = feet_y - 38 * u
-        draw.arc((cx - rad, cy - rad, cx + rad, cy + rad), start=200, end=340, fill=ACCENT_CYAN, width=max(4, STROKE // 2))
-    else:
-        # Horizon line with subtle moving beacon
-        draw.line((W * 0.08, feet_y, W * 0.92, feet_y), fill="#334155", width=6)
-        bx = W * 0.12 + prog * (W * 0.76)
-        draw.ellipse((bx - 7, feet_y - 7, bx + 7, feet_y + 7), fill=ACCENT_GOLD)
+# ---------- Varied Stickman & Widget Rendering ----------
+def compute_limb_angles(motion, t, voice_lvl):
+    g = 0.45 + 0.85 * voice_lvl
+    # Base natural stance
+    ang = dict(ru=24, rf=18, lu=22, lf=15, rt=7, rs=3, lt=7, ls=3, bob=0.0, lean=0.0)
 
-
-def pose_angles(name, t, voice_lvl):
-    p = dict(POSES.get(name, POSES["idle"]))
-    gesture = 0.45 + 0.85 * voice_lvl
-    if name == "wave":
-        p["ru"] += math.sin(t * 7.5) * 15 * gesture
-        p["rf"] += math.sin(t * 11.0) * 32 * gesture
-    elif name == "point":
-        p["ru"] += math.sin(t * 5.0) * 9 * gesture
-        p["rf"] += math.cos(t * 5.0) * 12 * gesture
-    elif name == "think":
-        p["rf"] += math.sin(t * 3.5) * 8 * gesture
-        p["lu"] += math.sin(t * 2.5) * 6
-    elif name == "celebrate":
-        p["ru"] += math.sin(t * 9.0) * 16
-        p["lu"] -= math.sin(t * 9.0) * 16
-        p["rf"] += math.cos(t * 9.0) * 14
-        p["lf"] -= math.cos(t * 9.0) * 14
-    elif name == "shrug":
+    if motion == "wave":
+        ang["ru"] = 142 + math.sin(t * 7.5) * 14 * g
+        ang["rf"] = 165 + math.sin(t * 11.5) * 32 * g
+        ang["bob"] = -voice_lvl * 1.4
+        ang["lean"] = math.sin(t * 2.5) * 2.0
+    elif motion == "point":
+        ang["ru"] = 88 + math.sin(t * 5.0) * 8 * g
+        ang["rf"] = 90 + math.cos(t * 5.0) * 10 * g
+        ang["lean"] = 3.2 + math.sin(t * 2.2) * 1.2
+    elif motion == "think":
+        ang["ru"] = 122
+        ang["rf"] = -148 + math.sin(t * 3.5) * 8 * g
+        ang["lu"] = 28 + math.sin(t * 2.4) * 5
+        ang["lean"] = -1.5 + math.sin(t * 1.8) * 1.5
+    elif motion == "celebrate":
+        ang["ru"] = 132 + math.sin(t * 9.0) * 16
+        ang["lu"] = 132 - math.sin(t * 9.0) * 16
+        ang["rf"] = 162 + math.cos(t * 9.0) * 12
+        ang["lf"] = 162 - math.cos(t * 9.0) * 12
+        ang["bob"] = -abs(math.sin(t * 6.5)) * 4.5
+    elif motion == "shrug":
         lift = abs(math.sin(t * 4.0)) * 14
-        p["ru"] += lift
-        p["lu"] += lift
-    elif name == "walk":
-        stride = math.sin(t * 2 * math.pi * 1.8) * 32
-        p.update(
+        ang["ru"] = 58 + lift
+        ang["lu"] = 58 + lift
+        ang["rf"] = 112
+        ang["lf"] = 112
+        ang["bob"] = -lift * 0.15
+    elif motion == "pace":
+        stride = math.sin(t * 2 * math.pi * 1.7) * 30
+        ang.update(
             rt=8 + stride,
-            rs=4 + stride * 0.7,
+            rs=4 + stride * 0.65,
             lt=8 - stride,
-            ls=4 - stride * 0.7,
-            ru=22 - stride * 0.65,
-            lu=22 + stride * 0.65,
+            ls=4 - stride * 0.65,
+            ru=24 - stride * 0.6,
+            lu=24 + stride * 0.6,
+            bob=-abs(math.sin(t * 2 * math.pi * 1.7)) * 2.2,
+            lean=math.cos(t * 2 * math.pi * 1.7) * 2.2,
+        )
+    elif motion == "push":
+        surge = 0.5 + 0.5 * math.sin(t * 3.6)
+        ang.update(
+            ru=85 + surge * 10,
+            rf=85 + surge * 10,
+            lu=82 + surge * 10,
+            lf=82 + surge * 10,
+            rt=24 + surge * 8,
+            rs=12,
+            lt=-14,
+            ls=-6,
+            lean=5.5 + surge * 2.0,
+            bob=-surge * 1.5,
+        )
+    elif motion == "fall_rise":
+        # Dips low then rises upright smoothly
+        dip = 0.5 - 0.5 * math.cos(min(1.0, t * 0.7) * math.pi)
+        ang.update(
+            rt=12 + dip * 22,
+            rs=8 + dip * 18,
+            lt=10 - dip * 12,
+            ls=5,
+            ru=26 + dip * 28,
+            lu=24 + dip * 20,
+            lean=(1.0 - dip) * 6.0,
+            bob=dip * 4.5 - voice_lvl * 1.2,
         )
     else:
-        p["ru"] += math.sin(t * 3.2) * 10 * gesture
-        p["lu"] -= math.sin(t * 3.2) * 8 * gesture
-    return p
+        ang["ru"] = 24 + math.sin(t * 3.0) * 9 * g
+        ang["lu"] = 22 - math.sin(t * 3.0) * 7 * g
+        ang["bob"] = -voice_lvl * 1.5 + math.sin(t * 2.4) * 0.7
+        ang["lean"] = math.sin(t * 2.0) * 1.8
+
+    return ang
 
 
-def figure_x(pose, t, duration):
+def figure_anchor_x(visual_style, motion, idx, t, duration):
     prog = t / max(duration, 0.1)
-    if pose == "walk":
-        return CX + math.sin(prog * math.pi * 2) * (W * 0.13)
-    if pose == "point":
-        return CX - (W * 0.04) + math.sin(t * 2.0) * (W * 0.03)
-    return CX + math.sin(t * 1.4) * (W * 0.02)
+    if visual_style == "split_duel":
+        # Alternate left/right side between scenes
+        side = -1 if (idx % 2 == 0) else 1
+        return CX + side * (W * 0.20) + math.sin(t * 1.8) * (W * 0.015)
+    if visual_style == "side_guide":
+        # Keep figure on left side while widget animates on right
+        return CX - (W * 0.16) + math.sin(t * 1.6) * (W * 0.015)
+    if motion == "pace":
+        return CX + math.sin(prog * math.pi * 2) * (W * 0.16)
+    return CX + math.sin(t * 1.5) * (W * 0.025)
 
 
-def draw_stickman(draw, t, duration, pose, metaphor, voice_lvl, blink):
-    p = pose_angles(pose, t, voice_lvl)
-    cx = figure_x(pose, t, duration)
-    u = UNIT
+def draw_widget(draw, widget, visual_style, idx, t, duration, anchor_x, feet_y, u, pal):
+    prog = min(1.0, max(0.0, t / max(duration, 0.1)))
+    wx = (CX + W * 0.18) if visual_style == "side_guide" else anchor_x
 
-    draw.line((W * 0.08, FEET, W * 0.92, FEET), fill="#334155", width=6)
-    draw_metaphor(draw, metaphor, t, duration, cx, FEET, u)
-
-    if pose == "celebrate":
-        bob = -abs(math.sin(t * 6.5)) * 4.5 * u
-    elif pose == "walk":
-        bob = -abs(math.sin(t * 2 * math.pi * 1.8)) * 2.5 * u
+    if widget == "arrows":
+        for i in range(3):
+            shift = math.sin(t * 4.2 + i) * 1.3 * u
+            ax0 = anchor_x - 28 * u + shift
+            ax1 = anchor_x - 11 * u + shift
+            ay = feet_y - (16 + i * 7.5) * u
+            draw.line([(ax0, ay), (ax1, ay)], fill=pal["accent"], width=max(4, int(u * 0.35)))
+            draw.polygon(
+                [(ax1, ay - 2.2 * u), (ax1 + 4.5 * u, ay), (ax1, ay + 2.2 * u)],
+                fill=pal["accent"],
+            )
+    elif widget == "steps":
+        levels = 4
+        active = max(1, int(math.ceil(prog * levels)))
+        base_x = wx - 22 * u if visual_style == "side_guide" else anchor_x + 14 * u
+        for i in range(levels):
+            bw = 9.5 * u
+            bh = (i + 1) * 7.0 * u
+            bx = base_x + i * 11 * u
+            by = feet_y - bh
+            col = pal["good"] if i < active else pal["panel"]
+            draw.rectangle((bx, by, bx + bw, feet_y), fill=col, outline=pal["ink"], width=3)
+    elif widget == "meter":
+        mw = min(W * 0.42, 38 * u) if visual_style == "side_guide" else min(W * 0.56, 46 * u)
+        mh = max(14, int(2.5 * u))
+        mx0 = wx - mw / 2
+        my0 = feet_y - 34 * u if visual_style == "side_guide" else feet_y + 22
+        draw.rounded_rectangle((mx0, my0, mx0 + mw, my0 + mh), radius=mh // 2, fill=pal["panel"], outline=pal["muted"], width=2)
+        draw.rounded_rectangle((mx0, my0, mx0 + mw * prog, my0 + mh), radius=mh // 2, fill=pal["alt"])
+    elif widget == "contrast":
+        left_x = anchor_x - 22 * u
+        right_x = anchor_x + 22 * u
+        cy = feet_y - 44 * u
+        draw.ellipse((left_x - 3 * u, cy - 3 * u, left_x + 3 * u, cy + 3 * u), fill=pal["bad"])
+        draw.ellipse((right_x - 3 * u, cy - 3 * u, right_x + 3 * u, cy + 3 * u), fill=pal["good"])
+    elif widget == "pulse":
+        rad = (28 + math.sin(t * 4.5) * 4.0) * u
+        cy = feet_y - 36 * u
+        draw.arc((anchor_x - rad, cy - rad, anchor_x + rad, cy + rad), start=210, end=330, fill=pal["alt"], width=max(4, int(u * 0.35)))
     else:
-        bob = -voice_lvl * 1.6 * u + math.sin(t * 2.5) * 0.8 * u
+        bx = W * 0.12 + prog * (W * 0.76)
+        draw.ellipse((bx - 8, feet_y - 8, bx + 8, feet_y + 8), fill=pal["accent"])
 
-    lean = math.sin(t * 2.2) * 2.2 * u + (voice_lvl - 0.3) * 1.8 * u
-    hip = (cx, FEET - 40 * u + bob)
-    shoulder = (cx + lean, hip[1] - 30 * u)
-    head_nod = voice_lvl * 1.4 * u + math.sin(t * 4.5) * 0.7 * u
-    head = (shoulder[0] + lean * 0.4, shoulder[1] - 11 * u + head_nod)
+
+def draw_stickman(draw, t, duration, idx, visual_style, motion, widget, voice_lvl, blink, pal):
+    u = (0.42 if IS_SHORT else 0.40) * H / 88
+    stroke = max(6, int(u * 0.62))
+    feet_y = (0.77 if IS_SHORT else 0.80) * H
+
+    draw.line((W * 0.08, feet_y, W * 0.92, feet_y), fill=pal["panel"], width=7)
+    cx = figure_anchor_x(visual_style, motion, idx, t, duration)
+    draw_widget(draw, widget, visual_style, idx, t, duration, cx, feet_y, u, pal)
+
+    ang = compute_limb_angles(motion, t, voice_lvl)
+    bob_y = ang["bob"] * u
+    lean_x = ang["lean"] * u
+
+    hip = (cx, feet_y - 40 * u + bob_y)
+    shoulder = (cx + lean_x, hip[1] - 30 * u)
+    head_nod = voice_lvl * 1.3 * u + math.sin(t * 4.2) * 0.6 * u
+    head = (shoulder[0] + lean_x * 0.35, shoulder[1] - 11 * u + head_nod)
 
     def limb(origin, a1, a2, l1, l2, side):
         r1, r2 = math.radians(a1), math.radians(a2)
         j = (origin[0] + side * math.sin(r1) * l1 * u, origin[1] + math.cos(r1) * l1 * u)
         e = (j[0] + side * math.sin(r2) * l2 * u, j[1] + math.cos(r2) * l2 * u)
-        draw.line([origin, j, e], fill=INK_WHITE, width=STROKE, joint="curve")
+        draw.line([origin, j, e], fill=pal["ink"], width=stroke, joint="curve")
         return e
 
-    limb(hip, p["rt"], p["rs"], 20, 20, +1)
-    limb(hip, p["lt"], p["ls"], 20, 20, -1)
-    draw.line([hip, shoulder], fill=INK_WHITE, width=STROKE)
-    r_hand = limb(shoulder, p["ru"], p["rf"], 16, 14, +1)
-    limb(shoulder, p["lu"], p["lf"], 16, 14, -1)
-    if pose == "point":
+    limb(hip, ang["rt"], ang["rs"], 20, 20, +1)
+    limb(hip, ang["lt"], ang["ls"], 20, 20, -1)
+    draw.line([hip, shoulder], fill=pal["ink"], width=stroke)
+    r_hand = limb(shoulder, ang["ru"], ang["rf"], 16, 14, +1)
+    limb(shoulder, ang["lu"], ang["lf"], 16, 14, -1)
+
+    if motion == "point":
         draw.ellipse(
             (r_hand[0] - 0.9 * u, r_hand[1] - 0.9 * u, r_hand[0] + 0.9 * u, r_hand[1] + 0.9 * u),
-            fill=ACCENT_GOLD,
+            fill=pal["accent"],
         )
 
-    draw.line([shoulder, (head[0], head[1] + 7 * u)], fill=INK_WHITE, width=STROKE)
+    draw.line([shoulder, (head[0], head[1] + 7 * u)], fill=pal["ink"], width=stroke)
     r = 7.2 * u
     draw.ellipse(
         (head[0] - r, head[1] - r, head[0] + r, head[1] + r),
-        fill=INK_WHITE,
-        outline=INK_WHITE,
-        width=STROKE,
+        fill=pal["ink"],
+        outline=pal["ink"],
+        width=stroke,
     )
 
     ey, er = head[1] - 1.5 * u, 1.05 * u
     for sx in (-1, 1):
         ex = head[0] + sx * 2.6 * u
         if blink:
-            draw.line([(ex - er, ey), (ex + er, ey)], fill=BG_COLOR, width=max(2, STROKE // 2))
+            draw.line([(ex - er, ey), (ex + er, ey)], fill=pal["bg"], width=max(2, stroke // 2))
         else:
-            draw.ellipse((ex - er, ey - er, ex + er, ey + er), fill=BG_COLOR)
+            draw.ellipse((ex - er, ey - er, ex + er, ey + er), fill=pal["bg"])
 
     my = head[1] + 3.2 * u
-    if voice_lvl > 0.08:
-        hw, hh = 1.7 * u, (0.45 + min(voice_lvl, 1.0) * 2.1) * u
-        draw.ellipse((head[0] - hw, my - hh, head[0] + hw, my + hh), fill=ACCENT_RED)
+    if voice_lvl > 0.09:
+        hw, hh = 1.65 * u, (0.4 + min(voice_lvl, 1.0) * 1.9) * u
+        draw.ellipse((head[0] - hw, my - hh, head[0] + hw, my + hh), fill=pal["bad"])
     else:
         draw.arc(
-            (head[0] - 2.1 * u, my - 1.5 * u, head[0] + 2.1 * u, my + 1.5 * u),
+            (head[0] - 2.0 * u, my - 1.4 * u, head[0] + 2.0 * u, my + 1.4 * u),
             start=15,
             end=165,
-            fill=BG_COLOR,
-            width=max(2, STROKE // 2),
+            fill=pal["bg"],
+            width=max(2, stroke // 2),
         )
 
 
-def draw_header_and_caption(draw, stage, caption, f_stage, f_cap):
-    draw.text((CX, int(H * SUBLABEL_Y)), stage, fill=ACCENT_GOLD, font=f_stage, anchor="mm")
+def draw_text_overlay(draw, visual_style, idx, stage, caption, f_stage, f_cap, pal):
+    # Rotate caption vertical placement across styles/scenes
+    if visual_style == "card_story" and idx % 2 == 1:
+        cap_y = int(H * (0.20 if IS_SHORT else 0.22))
+    else:
+        cap_y = int(H * (0.16 if IS_SHORT else 0.17))
+
+    stage_y = cap_y - (56 if IS_SHORT else 58)
+    draw.text((CX, stage_y), stage, fill=pal["accent"], font=f_stage, anchor="mm")
     draw.multiline_text(
-        (CX, int(H * CAPTION_Y) + 24),
+        (CX, cap_y + 18),
         caption,
-        fill=INK_WHITE,
+        fill=pal["ink"],
         font=f_cap,
         anchor="mm",
         align="center",
@@ -605,54 +743,61 @@ def draw_header_and_caption(draw, stage, caption, f_stage, f_cap):
     )
 
 
-def draw_cta(draw, t, duration, font):
-    y = int(H * BUTTON_Y)
-    h = 84 if IS_SHORT else 74
+def draw_cta(draw, t, duration, font, pal):
+    y = int(H * (0.86 if IS_SHORT else 0.88))
+    h = 82 if IS_SHORT else 72
     lw, sw = 240, 350
     lx, sx = CX - lw - 24, CX + 24
     like_on = t > duration * 0.35
     sub_on = t > duration * 0.65
 
-    draw.rounded_rectangle((lx, y, lx + lw, y + h), radius=h // 2, fill="#2563EB" if like_on else "#1E293B")
-    draw.text((lx + lw // 2, y + h // 2), "LIKE", font=font, fill=INK_WHITE, anchor="mm")
+    draw.rounded_rectangle((lx, y, lx + lw, y + h), radius=h // 2, fill=pal["alt"] if like_on else pal["panel"])
+    draw.text(
+        (lx + lw // 2, y + h // 2),
+        "LIKE",
+        font=font,
+        fill=pal["bg"] if like_on else pal["ink"],
+        anchor="mm",
+    )
 
-    draw.rounded_rectangle((sx, y, sx + sw, y + h), radius=h // 2, fill="#16A34A" if sub_on else ACCENT_RED)
+    draw.rounded_rectangle((sx, y, sx + sw, y + h), radius=h // 2, fill=pal["good"] if sub_on else pal["bad"])
     draw.text(
         (sx + sw // 2, y + h // 2),
         "SUBSCRIBED" if sub_on else "SUBSCRIBE",
         font=font,
-        fill=INK_WHITE,
+        fill=pal["ink"],
         anchor="mm",
     )
 
 
-def make_scene_clip(scene, idx, total_scenes, audio_path, is_last):
+def make_scene_clip(scene, idx, total_scenes, audio_path, is_last, pal, visual_style):
     audio = AudioFileClip(audio_path)
     env = loudness_envelope(audio_path)
     duration = max(audio.duration + 0.4, 1.0)
-    pose = scene.get("pose", "idle")
-    metaphor = scene.get("metaphor", METAPHORS[idx % len(METAPHORS)])
+    motion = scene.get("motion", "idle")
+    widget = scene.get("widget", WIDGETS[idx % len(WIDGETS)])
     stage = scene.get("stage", f"PART {idx + 1}").strip().upper()
-    caption = textwrap.fill(scene["caption"].strip().upper(), width=16 if IS_SHORT else 28)
+    wrap_w = 15 if (IS_SHORT and visual_style == "split_duel") else (17 if IS_SHORT else 28)
+    caption = textwrap.fill(scene["caption"].strip().upper(), width=wrap_w)
 
     f_stage = load_font(30 if IS_SHORT else 34)
-    f_cap = load_font(62 if IS_SHORT else 66)
+    f_cap = load_font(60 if IS_SHORT else 66)
     f_btn = load_font(38 if IS_SHORT else 42)
 
     def make_frame(t):
-        img = Image.new("RGB", (W, H), BG_COLOR)
+        img = Image.new("RGB", (W, H), pal["bg"])
         draw = ImageDraw.Draw(img)
 
         overall_prog = min(1.0, max(0.0, (idx + t / duration) / max(total_scenes, 1)))
-        draw.rectangle((0, 0, int(W * overall_prog), 8), fill=ACCENT_GOLD)
+        draw.rectangle((0, 0, int(W * overall_prog), 8), fill=pal["accent"])
 
-        draw_header_and_caption(draw, stage, caption, f_stage, f_cap)
+        draw_text_overlay(draw, visual_style, idx, stage, caption, f_stage, f_cap, pal)
         voice_lvl = env_at(env, t)
         blink = (t % 3.4) > 3.24
-        draw_stickman(draw, t, duration, pose, metaphor, voice_lvl, blink)
+        draw_stickman(draw, t, duration, idx, visual_style, motion, widget, voice_lvl, blink, pal)
 
         if is_last:
-            draw_cta(draw, t, duration, f_btn)
+            draw_cta(draw, t, duration, f_btn, pal)
 
         return np.array(img)
 
@@ -666,12 +811,17 @@ def main():
     if not groq_key:
         raise RuntimeError("Missing GROQ_API_KEY environment variable.")
 
+    pal = random.choice(PALETTES)
+    visual_style = random.choice(VISUAL_STYLES)
+    psych_angle = random.choice(PSYCH_ANGLES)
+    recent_topics = load_recent_topics()
+
     client = Groq(api_key=groq_key)
     youtube = get_youtube()
     trends = fetch_trending_titles(youtube)
-    print(f"Trend titles found: {len(trends)}")
+    print(f"Trend titles found: {len(trends)} | Palette: {pal['name']} | Style: {visual_style}")
 
-    data = generate_script(client, trends)
+    data = generate_script(client, trends, psych_angle, visual_style, recent_topics)
     title = data["title"].strip()
     if IS_SHORT and "#shorts" not in title.lower():
         title = f"{title} #Shorts"
@@ -691,7 +841,10 @@ def main():
                 audio_files.append(path)
                 rate = "+6%" if IS_SHORT else "+2%"
                 await edge_tts.Communicate(scene["narration"].strip(), VOICE, rate=rate).save(path)
-                clip = make_scene_clip(scene, i, len(scenes), path, is_last=(i == len(scenes) - 1))
+                clip = make_scene_clip(
+                    scene, i, len(scenes), path, is_last=(i == len(scenes) - 1),
+                    pal=pal, visual_style=visual_style
+                )
                 rendered.append(clip)
             return rendered
 
@@ -705,7 +858,8 @@ def main():
             logger=None,
         )
         print(f"Video ready: {output_file}")
-        publish_and_notify(youtube, data, output_file)
+        save_recent_topic(data["title"])
+        publish_and_notify(youtube, data, output_file, visual_style)
     finally:
         if final_clip is not None:
             final_clip.close()
