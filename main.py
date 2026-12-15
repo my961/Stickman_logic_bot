@@ -11,6 +11,11 @@ IS_SHORT = MODE == "short"
 
 client = Groq(api_key=os.environ["GROQ_API_KEY"])
 
+# Automatically pick an available text model from your Groq account
+available_models = [m.id for m in client.models.list().data if "whisper" not in m.id and "guard" not in m.id and "tts" not in m.id]
+chosen_model = next((m for m in available_models if "llama" in m or "qwen" in m or "gemma" in m), available_models[0])
+print(f"Using Groq model: {chosen_model}")
+
 length_guide = "40-second YouTube Short (around 100 words, fast-paced)" if IS_SHORT else "3-minute YouTube video (around 450 words, deep storytelling)"
 prompt = f"""
 You are a viral YouTube strategist for a channel named 'Stickman Logic' covering psychology, self-improvement, and life hacks.
@@ -33,7 +38,7 @@ Rules:
 
 chat = client.chat.completions.create(
     messages=[{"role": "user", "content": prompt}],
-    model="llama-3.1-8b-instant",
+    model=chosen_model,
     response_format={"type": "json_object"}
 )
 data = json.loads(chat.choices[0].message.content)
