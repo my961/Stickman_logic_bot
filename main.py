@@ -103,7 +103,7 @@ final_video = concatenate_videoclips(clips, method="compose")
 output_file = f"stickman_{MODE}.mp4"
 final_video.write_videofile(output_file, fps=24, codec="libx264", audio_codec="aac")
 
-TOKEN_ENDPOINT = "https://oauth2." + "https://googleapis.com"
+TOKEN_ENDPOINT = "https://" + "oauth2." + "googleapis.com" + "/token"
 
 creds = Credentials(
     token=None,
