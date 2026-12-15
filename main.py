@@ -33,7 +33,7 @@ Rules:
 
 chat = client.chat.completions.create(
     messages=[{"role": "user", "content": prompt}],
-    model="llama-3.3-70b-versatile",
+    model="llama-3.1-8b-instant",
     response_format={"type": "json_object"}
 )
 data = json.loads(chat.choices[0].message.content)
@@ -102,7 +102,7 @@ final_video.write_videofile(output_file, fps=24, codec="libx264", audio_codec="a
 creds = Credentials(
     token=None,
     refresh_token=os.environ["YT_REFRESH_TOKEN"],
-    token_uri="https://oauth2.googleapis.com/token",
+    token_uri="https://googleapis.com",
     client_id=os.environ["YT_CLIENT_ID"],
     client_secret=""
 )
