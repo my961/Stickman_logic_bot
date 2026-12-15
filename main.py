@@ -13,7 +13,6 @@ client = Groq(api_key=os.environ["GROQ_API_KEY"])
 
 available_models = [m.id for m in client.models.list().data if "whisper" not in m.id and "guard" not in m.id and "tts" not in m.id]
 chosen_model = next((m for m in available_models if "llama" in m or "qwen" in m or "gemma" in m), available_models[0])
-print(f"Using Groq model: {chosen_model}")
 
 length_guide = "40-second YouTube Short (around 100 words, fast-paced)" if IS_SHORT else "3-minute YouTube video (around 450 words, deep storytelling)"
 prompt = f"""
@@ -110,7 +109,7 @@ creds = Credentials(
     refresh_token=os.environ["YT_REFRESH_TOKEN"],
     token_uri=TOKEN_ENDPOINT,
     client_id=os.environ["YT_CLIENT_ID"],
-    client_secret=""
+    client_secret=os.environ["YT_CLIENT_SECRET"]
 )
 youtube = build("youtube", "v3", credentials=creds)
 
