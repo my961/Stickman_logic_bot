@@ -181,4 +181,62 @@ async def render_scenes(scenes, visual_style="center_motion", pal=None, font_pat
             height=1920,
         )
         clips.append(clip)
-    return clips
+    return clips   
+import os
+import requests
+
+
+def send_telegram_message(text: str, bot_token: str | None = None, chat_id: str | None = None) -> bool:
+    token = (bot_token or os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
+    target_chat = (chat_id or os.getenv("TELEGRAM_CHAT_ID") or "").strip()
+    if not token or not target_chat:
+        print("Telegram skipped: missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID")
+        return False
+
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    try:
+        resp = requests.post(
+            url,
+            json={
+                "chat_id": target_chat,
+                "text": text[:4000],
+            },
+            timeout=20,
+        )
+        if resp.ok:
+            print("Telegram message sent successfully.")
+            return True
+        print(f"Telegram sendMessage failed ({resp.status_code}): {resp.text}")
+        return False
+    except Exception as e:
+        print(f"Telegram sendMessage error: {e}")
+        return False
+
+
+def send_telegram_video(video_path: str, caption: str = "", bot_token: str | None = None, chat_id: str | None = None) -> bool:
+    token = (bot_token or os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
+    target_chat = (chat_id or os.getenv("TELEGRAM_CHAT_ID") or "").strip()
+    if not token or not target_chat or not video_path or not os.path.exists(video_path):
+        print("Telegram video skipped: missing token, chat_id, or file")
+        return False
+
+    url = f"https://api.telegram.org/bot{token}/sendVideo"
+    try:
+        with open(video_path, "rb") as f:
+            resp = requests.post(
+                url,
+                data={
+                    "chat_id": target_chat,
+                    "caption": caption[:1000],
+                },
+                files={"video": f},
+                timeout=120,
+            )
+        if resp.ok:
+            print("Telegram video sent successfully.")
+            return True
+        print(f"Telegram sendVideo failed ({resp.status_code}): {resp.text}")
+        return False
+    except Exception as e:
+        print(f"Telegram sendVideo error: {e}")
+        return False
